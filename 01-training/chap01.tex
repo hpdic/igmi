@@ -13,40 +13,59 @@
 % -----------------------------------------------------------------------------
 \section{Training Loop}
 
+\subsection{Input}
+
+Raw text is converted by a tokenizer into integer IDs of shape \shape{[B, T]}, where \code{B} denotes batch size (sequences processed together) and \code{T} denotes sequence length (typically \code{4,096} to \code{131,072} tokens).
+
 \begin{itemize}
-    \item \term{Input}: raw text converted by a tokenizer into integer IDs of shape \shape{[B, T]}, where \code{B} denotes batch size (sequences processed together) and \code{T} denotes sequence length (typically \code{4,096} to \code{131,072} tokens).
-    \begin{itemize}
-        \item Vocabulary size \code{V}: total number of distinct token IDs, namely \code{152,064} (Qwen2.5), \code{129,280} (DeepSeek-V3), and \code{192} (our toy model: 128 English characters plus 64 learned merges).
-        \item \term{Byte-Pair Encoding (BPE)}: mapping English text to integers faces two bad extremes. Assigning one ID per character keeps the \defn{codebook} tiny (128 standard English characters) yet produces sequences 3$\times$ to 4$\times$ longer, inflating compute and memory. Assigning one ID per whole word keeps sequences short; however, the codebook grows unbounded on rare words, typos, and code names. BPE strikes a frequency-based compromise offline by giving one ID to common pieces (such as \code{t} plus \code{h} becoming \code{th}, then \code{the}) until reaching vocabulary size \code{V}. Frequent words map to one ID while unseen words break into known pieces (such as \code{un}, \code{believ}, and \code{able}).
-        \item \term{Using the BPE codebook in training and inference}: after offline pair merging finishes, the codebook remains a fixed two-way lookup table (\code{text piece} $\leftrightarrow$ \code{integer ID}) executed on CPU. Before training begins, an offline CPU pass converts the entire text corpus into a flat integer stream on disk; the GPU training loop reads \shape{[B, T]} integer slices directly and never invokes BPE. During inference, CPU runs the same codebook twice per request: encoding the prompt string into integer IDs on entry and decoding each generated integer ID back into readable text on exit.
-        \item \term{From integer IDs to learned vectors (embedding table)}: BPE integer IDs are arbitrary discrete indices (ID \code{100} is no closer in meaning to \code{101} than to \code{50,000}) and cannot directly participate in floating-point matrix math or gradient updates. On GPU, the model therefore maintains a learned \defn{embedding table} (\code{nn.Embedding(V, D)}) of shape \shape{[V, D]}, where \code{V} is the vocabulary size (one row per token ID) and \code{D} is the hidden dimension (the length of each token vector). Before training, every entry in this table starts as a random float; during training, backpropagation updates the rows alongside all other model weights so tokens used in similar contexts gradually acquire similar vectors. At runtime, direct row indexing (\code{table[id]}) converts \shape{[B, T]} integers into \shape{[B, T, D]} float vectors. Functionally, this table acts as a zero-layer, context-free encoder: a token always retrieves the same static vector regardless of neighboring words (for example, \code{bank} produces the exact same vector in \code{river bank} and \code{bank account}), while the subsequent Transformer layers combine information from earlier words (via attention) to determine meaning in context. Multi-layer neural encoders are reserved for continuous modalities such as images and audio, where raw pixels or waveforms cannot be indexed in a finite lookup table.
-    \end{itemize}
-    \item \term{Self-supervised objective (next-token prediction)}:
-    \begin{itemize}
-        \item Model input \code{x = tokens[:, :-1]} covers positions \code{0} through \code{T-2}.
-        \item Ground-truth target \code{y = tokens[:, 1:]} covers positions \code{1} through \code{T-1}.
-        \item One sequence of length \code{T} yields \code{T - 1} supervised predictions simultaneously.
-    \end{itemize}
-    \item \term{Four phases of one training step}:
-    \begin{enumerate}
-        \item \term{Forward}: map \shape{[B, T]} token IDs to \shape{[B, T, V]} unnormalized scores called \defn{logits}, retaining intermediate activations needed for backpropagation.
-        \item \term{Loss}: compare the predicted distribution at every batch index \code{b} and token position \code{t} against the true next token \code{y[b, t]} using cross-entropy, producing one scalar loss.
-        \item \term{Backward}: traverse the computation graph in reverse to compute one gradient tensor per weight tensor.
-        \item \term{Optimizer step (AdamW)}: update every weight using the corresponding gradient and running moment estimates (\code{m} for gradient mean and \code{v} for squared-gradient mean), then clear gradients.
-    \end{enumerate}
-    \item \term{Core systems property of training}:
-    \begin{itemize}
-        \item All \code{T} input tokens are known upfront.
-        \item Every linear projection multiplies an activation matrix of shape \shape{[B*T, D\_in]} by a weight matrix of shape \shape{[D\_in, D\_out]} (where \code{D\_in} and \code{D\_out} denote the layer input and output widths), forming large General Matrix-Matrix Multiplications (GEMMs).
-        \item Training is therefore overwhelmingly \defn{compute-bound}: Tensor Cores stay saturated unless memory traffic or collectives stall execution.
-        \item \term{Contrast with Chapter 2}: autoregressive decoding generates one token at a time (\code{T = 1}), turning projections into tiny General Matrix-Vector Multiplications (GEMVs) that are \defn{memory-bandwidth-bound}.
-    \end{itemize}
+    \item Vocabulary size \code{V}: total number of distinct token IDs, namely \code{152,064} (Qwen2.5), \code{129,280} (DeepSeek-V3), and \code{192} (our toy model: 128 English characters plus 64 learned merges).
+    \item \term{Byte-Pair Encoding (BPE)}: mapping English text to integers faces two bad extremes. Assigning one ID per character keeps the \defn{codebook} tiny (128 standard English characters) yet produces sequences 3$\times$ to 4$\times$ longer, inflating compute and memory. Assigning one ID per whole word keeps sequences short; however, the codebook grows unbounded on rare words, typos, and code names. BPE strikes a frequency-based compromise offline by giving one ID to common pieces (such as \code{t} plus \code{h} becoming \code{th}, then \code{the}) until reaching vocabulary size \code{V}. Frequent words map to one ID while unseen words break into known pieces (such as \code{un}, \code{believ}, and \code{able}).
+    \item \term{Using the BPE codebook in training and inference}: after offline pair merging finishes, the codebook remains a fixed two-way lookup table (\code{text piece} $\leftrightarrow$ \code{integer ID}) executed on CPU. Before training begins, an offline CPU pass converts the entire text corpus into a flat integer stream on disk; the GPU training loop reads \shape{[B, T]} integer slices directly and never invokes BPE. During inference, CPU runs the same codebook twice per request: encoding the prompt string into integer IDs on entry and decoding each generated integer ID back into readable text on exit.
+    \item \term{From integer IDs to learned vectors (embedding table)}: BPE integer IDs are arbitrary discrete indices (ID \code{100} is no closer in meaning to \code{101} than to \code{50,000}) and cannot directly participate in floating-point matrix math or gradient updates. On GPU, the model therefore maintains a learned \defn{embedding table} (\code{nn.Embedding(V, D)}) of shape \shape{[V, D]}, where \code{V} is the vocabulary size (one row per token ID) and \code{D} is the hidden dimension (the length of each token vector). Before training, every entry in this table starts as a random float; during training, backpropagation updates the rows alongside all other model weights so tokens used in similar contexts gradually acquire similar vectors. At runtime, direct row indexing (\code{table[id]}) converts \shape{[B, T]} integers into \shape{[B, T, D]} float vectors. Functionally, this table acts as a zero-layer, context-free encoder: a token always retrieves the same static vector regardless of neighboring words (for example, \code{bank} produces the exact same vector in \code{river bank} and \code{bank account}), while the subsequent Transformer layers combine information from earlier words (via attention) to determine meaning in context. Multi-layer neural encoders are reserved for continuous modalities such as images and audio, where raw pixels or waveforms cannot be indexed in a finite lookup table.
+\end{itemize}
+
+\subsection{Self-Supervised Objective (Next-Token Prediction)}
+
+\begin{itemize}
+    \item The tensor \code{tokens} holds a batch of token IDs and has shape \shape{[B, T]}, where \code{B} is the number of sequences in the batch and \code{T} is the number of tokens in each sequence. The model input \code{x = tokens[:, :-1]} drops the last token of each sequence. The target \code{y = tokens[:, 1:]} drops the first. Both have shape \shape{[B, T-1]}.
+    \item One forward pass computes next-token scores for all \code{B} sequences and all \code{T-1} input positions in parallel, yielding \code{B * (T-1)} predictions. Within that pass, attention combines information from tokens in the same sequence at each input position. A \defn{causal mask} excludes later tokens from each position's attention calculation. Thus, at input position \code{t}, the model uses only tokens at positions \code{0} through \code{t} to predict the token at position \code{t+1}.
+    \item For example, consider a batch containing a single sequence, \code{[A, B, C, D]}. In one forward pass, the model receives \code{x = [A, B, C]} and computes three predictions in parallel. The shifted target sequence \code{y = [B, C, D]} supplies one target for each prediction. The second row pairs the visible prefix \code{[A, B]} at position \code{1} with the target token \code{C}.
+    \par\nobreak\smallskip\noindent
+    {\small
+    \begin{tabular}{@{}lll@{}}
+    \toprule
+    \term{Input position} & \term{Visible prefix} & \term{Target token} \\
+    \midrule
+    0 (\code{A}) & \code{[A]} & \code{B} \\
+    1 (\code{B}) & \code{[A, B]} & \code{C} \\
+    2 (\code{C}) & \code{[A, B, C]} & \code{D} \\
+    \bottomrule
+    \end{tabular}\par}
+\end{itemize}
+
+\subsection[Four Phases of One Training Step]{\todo\ Four Phases of One Training Step}
+
+\begin{enumerate}
+    \item In the \term{forward pass}, the model maps \shape{[B, T-1]} token IDs to \shape{[B, T-1, V]} unnormalized scores called \defn{logits} and retains intermediate activations needed for backpropagation.
+    \item \term{Loss}: compare the predicted distribution at every batch index \code{b} and token position \code{t} against the true next token \code{y[b, t]} using cross-entropy, producing one scalar loss.
+    \item \term{Backward}: traverse the computation graph in reverse to compute one gradient tensor per weight tensor.
+    \item \term{Optimizer step (AdamW)}: update every weight using the corresponding gradient and running moment estimates (\code{m} for gradient mean and \code{v} for squared-gradient mean), then clear gradients.
+\end{enumerate}
+
+\subsection{Core Systems Property of Training}
+
+\begin{itemize}
+    \item Each linear projection processes all \code{B * (T-1)} positions in one General Matrix-Matrix Multiplication (GEMM). The projection multiplies activations \shape{[B*(T-1), D\_in]} by weights \shape{[D\_in, D\_out]}, where \code{D\_in} and \code{D\_out} are the input and output widths.
+    \item Training is therefore overwhelmingly \defn{compute-bound}: Tensor Cores stay saturated unless memory traffic or collectives stall execution.
+    \item \term{Contrast with Chapter 2}: autoregressive decoding generates one token at a time (\code{T = 1}), turning projections into tiny General Matrix-Vector Multiplications (GEMVs) that are \defn{memory-bandwidth-bound}.
 \end{itemize}
 
 % -----------------------------------------------------------------------------
 \section{Inside a Transformer Block}
 
 \noindent\begin{minipage}{\linewidth}
+In this section, \code{T} denotes the number of tokens fed into the model per sequence.
+
 \todo\ Modern LLMs (Qwen, DeepSeek, and Llama) share the same pre-norm decoder-only skeleton with \code{L} identical Transformer layers:
 \begin{lstlisting}
 tokens [B, T]
@@ -58,27 +77,35 @@ tokens [B, T]
 \end{lstlisting}
 \end{minipage}
 
+\subsection{Root Mean Square Normalization (RMSNorm)}
+
+RMSNorm rescales each token vector of length \code{D} to unit root-mean-square while preserving shape \shape{[B, T, D]}. RMSNorm skips mean subtraction and requires fewer memory reads than LayerNorm.
+
+\subsection{Attention (Mixing Information Across Tokens)}
+
 \begin{itemize}
-    \item \term{Root Mean Square Normalization (RMSNorm)}: rescales each token vector of length \code{D} to unit root-mean-square while preserving shape \shape{[B, T, D]}. RMSNorm skips mean subtraction and requires fewer memory reads than LayerNorm.
-    \item \term{Attention (mixing information across tokens)}:
+    \item Linear projections produce queries \code{Q} \shape{[B, H\_q, T, d\_h]}, keys \code{K} \shape{[B, H\_kv, T, d\_h]}, and values \code{V} \shape{[B, H\_kv, T, d\_h]}, where \code{H\_q} is the number of query heads, \code{H\_kv} is the number of key-value heads, and \code{d\_h} is the per-head width satisfying \code{H\_q * d\_h = D}.
+    \item \term{Rotary Position Embedding (RoPE)}: encodes token position by rotating adjacent channel pairs inside \code{Q} and \code{K} according to index \code{t}, adding zero learned parameters.
+    \item \term{Causal mask}: enforces that token \code{t} attends only to positions \code{0} through \code{t}, preventing access to future target tokens.
+    \item An output projection merges all attention heads back to \shape{[B, T, D]}.
+    \item \term{Three attention designs (determining Key-Value, KV, cache size in Chapter 2)}:
     \begin{itemize}
-        \item Linear projections produce queries \code{Q} \shape{[B, H\_q, T, d\_h]}, keys \code{K} \shape{[B, H\_kv, T, d\_h]}, and values \code{V} \shape{[B, H\_kv, T, d\_h]}, where \code{H\_q} is the number of query heads, \code{H\_kv} is the number of key-value heads, and \code{d\_h} is the per-head width satisfying \code{H\_q * d\_h = D}.
-        \item \term{Rotary Position Embedding (RoPE)}: encodes token position by rotating adjacent channel pairs inside \code{Q} and \code{K} according to index \code{t}, adding zero learned parameters.
-        \item \term{Causal mask}: enforces that token \code{t} attends only to positions \code{0} through \code{t}, preventing access to future target tokens.
-        \item An output projection merges all attention heads back to \shape{[B, T, D]}.
-        \item \term{Three attention designs (determining Key-Value, KV, cache size in Chapter 2)}:
-        \begin{itemize}
-            \item \term{Multi-Head Attention (MHA)}: \code{H\_kv = H\_q}, yielding the largest \defn{Key-Value (KV) cache}.
-            \item \term{Grouped-Query Attention (GQA, Qwen2.5)}: \code{H\_kv < H\_q}, where multiple query heads share one KV head.
-            \item \term{Multi-head Latent Attention (MLA, DeepSeek-V3)}: projects K and V jointly into a compact latent vector of width \code{d\_c = 512} plus a decoupled RoPE key of width \code{d\_r = 64}, expanding back to full heads on the fly during attention.
-        \end{itemize}
-    \end{itemize}
-    \item \term{Feed-Forward Network (FFN) and MoE (where most weights live)}:
-    \begin{itemize}
-        \item \term{Dense SwiGLU (Qwen2.5)}: two parallel up-projections expand \shape{[B, T, D]} to an intermediate FFN width \shape{[B, T, D\_ff]}; an elementwise product applies the Sigmoid Linear Unit (SiLU) activation to the first branch and multiplies by the second; a down-projection maps back to \shape{[B, T, D]}. Every token executes 100\% of FFN weights.
-        \item \term{Sparse DeepSeekMoE (DeepSeek-V3, layers 4--61)}: a lightweight router projects each token \shape{[D]} to scores over \code{256} routed experts and selects the top \code{8}, alongside \code{1} always-active shared expert. Each expert is a small SwiGLU block (\code{D\_ff = 2048}); consequently, only \code{37B} of \code{671B} total parameters (5.5\%) execute per token.
+        \item \term{Multi-Head Attention (MHA)}: \code{H\_kv = H\_q}, yielding the largest \defn{Key-Value (KV) cache}.
+        \item \term{Grouped-Query Attention (GQA, Qwen2.5)}: \code{H\_kv < H\_q}, where multiple query heads share one KV head.
+        \item \term{Multi-head Latent Attention (MLA, DeepSeek-V3)}: projects K and V jointly into a compact latent vector of width \code{d\_c = 512} plus a decoupled RoPE key of width \code{d\_r = 64}, expanding back to full heads on the fly during attention.
     \end{itemize}
 \end{itemize}
+
+\subsection{Feed-Forward Network (FFN) and MoE}
+
+Most weights live in the FFN or MoE blocks.
+
+\begin{itemize}
+    \item \term{Dense SwiGLU (Qwen2.5)}: two parallel up-projections expand \shape{[B, T, D]} to an intermediate FFN width \shape{[B, T, D\_ff]}; an elementwise product applies the Sigmoid Linear Unit (SiLU) activation to the first branch and multiplies by the second; a down-projection maps back to \shape{[B, T, D]}. Every token executes 100\% of FFN weights.
+    \item \term{Sparse DeepSeekMoE (DeepSeek-V3, layers 4--61)}: a lightweight router projects each token \shape{[D]} to scores over \code{256} routed experts and selects the top \code{8}, alongside \code{1} always-active shared expert. Each expert is a small SwiGLU block (\code{D\_ff = 2048}); consequently, only \code{37B} of \code{671B} total parameters (5.5\%) execute per token.
+\end{itemize}
+
+\subsection{Model Comparison}
 
 \par\vspace{4pt}\noindent\begin{minipage}{\linewidth}
 \small
@@ -147,30 +174,37 @@ AdamW 2nd moment (\code{v}) & FP32 & 4 & Running squared gradients \\
 % -----------------------------------------------------------------------------
 \section{Mixed Precision: BF16 and FP8}
 
+\subsection{NVIDIA H100 Tensor Core Throughput}
+
+Peak throughput for dense operations is measured in trillion floating-point operations per second (TFLOPS).
+
 \begin{itemize}
-    \item \term{NVIDIA H100 dense Tensor Core peak throughput (in trillion floating-point operations per second, TFLOPS)}:
-    \begin{itemize}
-        \item \code{FP32}: about 67 TFLOPS.
-        \item \code{BF16}: about 989 TFLOPS (15$\times$ higher compute, half the memory traffic).
-        \item \code{FP8}: about 1,979 TFLOPS (30$\times$ higher compute, one quarter of the memory traffic).
-    \end{itemize}
-    \item \term{Standard BF16 recipe (Qwen2.5)}:
-    \begin{itemize}
-        \item Forward and backward GEMMs run in \code{BF16}, which shares the FP32 exponent range and avoids the overflow and loss-scaling complexity of FP16.
-        \item Master weights, optimizer states, and gradient accumulation remain in \code{FP32}.
-    \end{itemize}
-    \item \term{DeepSeek-V3 FP8 mixed-precision recipe}:
-    \begin{itemize}
-        \item Runs nearly all GEMMs in \code{FP8 (E4M3)} while accumulating partial sums in \code{FP32} inside Tensor Cores.
-        \item \term{Failure mode of naive FP8}: outlier activation channels force a large per-tensor scale factor that underflows normal values to zero.
-        \item \term{Fine-grained block scaling}: assigns independent scale factors per \code{1 $\times$ 128} activation tile and per \code{128 $\times$ 128} weight block.
-        \item Sensitive components stay in BF16 or FP32: embeddings, LM head, MoE router, RMSNorm, and attention operators.
-        \item Optimizer moments (\code{m} and \code{v}) are stored in \code{BF16} rather than FP32 to cut static HBM further, while master weights remain in FP32.
-    \end{itemize}
+    \item \code{FP32}: about 67 TFLOPS.
+    \item \code{BF16}: about 989 TFLOPS (15$\times$ higher compute, half the memory traffic).
+    \item \code{FP8}: about 1,979 TFLOPS (30$\times$ higher compute, one quarter of the memory traffic).
+\end{itemize}
+
+\subsection{Standard BF16 Recipe (Qwen2.5)}
+
+\begin{itemize}
+    \item Forward and backward GEMMs run in \code{BF16}, which shares the FP32 exponent range and avoids the overflow and loss-scaling complexity of FP16.
+    \item Master weights, optimizer states, and gradient accumulation remain in \code{FP32}.
+\end{itemize}
+
+\subsection{DeepSeek-V3 FP8 Mixed-Precision Recipe}
+
+\begin{itemize}
+    \item Runs nearly all GEMMs in \code{FP8 (E4M3)} while accumulating partial sums in \code{FP32} inside Tensor Cores.
+    \item \term{Failure mode of naive FP8}: outlier activation channels force a large per-tensor scale factor that underflows normal values to zero.
+    \item \term{Fine-grained block scaling}: assigns independent scale factors per \code{1 $\times$ 128} activation tile and per \code{128 $\times$ 128} weight block.
+    \item Sensitive components stay in BF16 or FP32: embeddings, LM head, MoE router, RMSNorm, and attention operators.
+    \item Optimizer moments (\code{m} and \code{v}) are stored in \code{BF16} rather than FP32 to cut static HBM further, while master weights remain in FP32.
 \end{itemize}
 
 % -----------------------------------------------------------------------------
 \section{Five Axes of Parallelism}
+
+\subsection{Partitioning and Communication}
 
 Every distributed training layout is defined by its partitioned tensor dimension, collective primitive, and required physical interconnect.
 
@@ -189,14 +223,16 @@ Every distributed training layout is defined by its partitioned tensor dimension
 \end{tabularx}
 \end{minipage}\par\vspace{4pt}
 
+\subsection{Interconnect Matching}
+
 \begin{itemize}
-    \item \term{Interconnect matching rule}:
-    \begin{itemize}
-        \item Highest-bandwidth fabric (NVLink, 900 GB per second on H100 SXM): assign TP (dense models) or local EP.
-        \item Cross-node fabric (InfiniBand, about 50 GB per second per GPU): assign PP, DP with ZeRO-1, and overlapped EP.
-    \end{itemize}
-    \item \term{Context Parallelism (CP)}: for long sequences (\code{T = 64K} to \code{128K}), splits sequence length \code{T} across GPUs and circulates \code{K} and \code{V} blocks in a ring (Ring Attention) so no single GPU stores full-sequence activations.
+    \item Highest-bandwidth fabric (NVLink, 900 GB per second on H100 SXM): assign TP (dense models) or local EP.
+    \item Cross-node fabric (InfiniBand, about 50 GB per second per GPU): assign PP, DP with ZeRO-1, and overlapped EP.
 \end{itemize}
+
+\subsection{Context Parallelism (CP)}
+
+For long sequences (\code{T = 64K} to \code{128K}), context parallelism splits sequence length \code{T} across GPUs and circulates \code{K} and \code{V} blocks in a ring (Ring Attention) so no single GPU stores full-sequence activations.
 
 % -----------------------------------------------------------------------------
 \section{Case Studies: Qwen2.5 and DeepSeek-V3}
@@ -234,24 +270,27 @@ Every distributed training layout is defined by its partitioned tensor dimension
 % -----------------------------------------------------------------------------
 \section{From Training to Inference}
 
-Training produces a static checkpoint containing weights only, because gradients and AdamW states are discarded after training finishes. Every architectural choice made during training permanently constrains serving efficiency:
+Training produces a static checkpoint containing weights only, because gradients and AdamW states are discarded after training finishes. The model architecture determines how much memory and compute serving requires.
+
+\subsection{Attention Architecture and KV Cache Size}
 
 \begin{itemize}
-    \item \term{Attention architecture sets the KV cache wall}:
-    \begin{itemize}
-        \item \term{Qwen2.5-72B} (GQA, 8 KV heads, 80 layers): \code{2 $\times$ 8 $\times$ 128 $\times$ 80 $\times$ 2 bytes} = 320 KB per token in BF16.
-        \item \term{DeepSeek-V3} (MLA, latent \code{512 + 64}, 61 layers): \code{576 $\times$ 61 $\times$ 2 bytes} = about 70 KB per token in BF16.
-        \item Despite holding 9.2$\times$ more total parameters, DeepSeek-V3 requires 4.5$\times$ less KV cache per token.
-    \end{itemize}
-    \item \term{Dense versus MoE trades memory footprint against compute}:
-    \begin{itemize}
-        \item Dense 72B holds about 145 GB of weights in BF16, fits on 2$\times$ H100 GPUs, and spends 72B-scale compute on every generated token.
-        \item MoE 671B holds about 671 GB of weights in FP8 and requires a full 8$\times$ H100 node just for weight residency, while executing only 37B active parameters per token.
-    \end{itemize}
-    \item \term{Post-training turns training into large-scale inference}:
-    \begin{itemize}
-        \item \term{Supervised Fine-Tuning (SFT)}: runs the same training loop on curated instruction and Chain-of-Thought (CoT) pairs, masking loss on prompt tokens.
-        \item \term{Group Relative Policy Optimization (GRPO, DeepSeek-R1)}: a Reinforcement Learning (RL) algorithm that samples \code{G} full completions per prompt (for example, \code{G = 16}), scores each completion with deterministic verifiers for math or code, and normalizes rewards within the group. Eliminating the separate critic model used by Proximal Policy Optimization (PPO) cuts RL memory by roughly 50\%.
-        \item \term{Systems consequence}: during RL post-training, 70\% to 85\% of wall-clock GPU time is spent generating \defn{rollouts}, meaning RL clusters spend most of their budget running an autoregressive inference engine.
-    \end{itemize}
+    \item \term{Qwen2.5-72B} (GQA, 8 KV heads, 80 layers): \code{2 $\times$ 8 $\times$ 128 $\times$ 80 $\times$ 2 bytes} = 320 KB per token in BF16.
+    \item \term{DeepSeek-V3} (MLA, latent \code{512 + 64}, 61 layers): \code{576 $\times$ 61 $\times$ 2 bytes} = about 70 KB per token in BF16.
+    \item Despite holding 9.2$\times$ more total parameters, DeepSeek-V3 requires 4.5$\times$ less KV cache per token.
+\end{itemize}
+
+\subsection{Weight Footprint and Compute in Dense and MoE Models}
+
+\begin{itemize}
+    \item Dense 72B holds about 145 GB of weights in BF16, fits on 2$\times$ H100 GPUs, and spends 72B-scale compute on every generated token.
+    \item MoE 671B holds about 671 GB of weights in FP8 and requires a full 8$\times$ H100 node just for weight residency, while executing only 37B active parameters per token.
+\end{itemize}
+
+\subsection{Post-Training and Large-Scale Inference}
+
+\begin{itemize}
+    \item \term{Supervised Fine-Tuning (SFT)}: runs the same training loop on curated instruction and Chain-of-Thought (CoT) pairs, masking loss on prompt tokens.
+    \item \term{Group Relative Policy Optimization (GRPO, DeepSeek-R1)}: a Reinforcement Learning (RL) algorithm that samples \code{G} full completions per prompt (for example, \code{G = 16}), scores each completion with deterministic verifiers for math or code, and normalizes rewards within the group. Eliminating the separate critic model used by Proximal Policy Optimization (PPO) cuts RL memory by roughly 50\%.
+    \item \term{Systems consequence}: during RL post-training, 70\% to 85\% of wall-clock GPU time is spent generating \defn{rollouts}, meaning RL clusters spend most of their budget running an autoregressive inference engine.
 \end{itemize}
