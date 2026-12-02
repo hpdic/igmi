@@ -54,9 +54,9 @@ python 01-training/code/tiny_train.py --device cpu
     \begin{itemize}
         \item First eight learned merges: \code{'in'}, \code{'s '}, \code{'en'}, \code{'d '}, \code{'e '}, \code{'ti'}, \code{' t'}, and \code{'. '}.
         \item Corpus compression: \code{515} characters compress to \code{299} tokens (1.72$\times$ shorter).
-        \item Training slices \shape{[B, T]} windows directly from the pre-tokenized integer stream on CPU without invoking BPE inside the loop. Greedy generation at the end runs \code{bpe.encode} on the input prompt and \code{bpe.decode} on the generated integer IDs.
+        \item Training slices windows of shape \shape{[B, T]} (batch size \code{B = 32}, sequence length \code{T = 64}) directly from the pre-tokenized integer stream on CPU without invoking BPE inside the loop. Greedy generation at the end runs \code{bpe.encode} on the input prompt and \code{bpe.decode} on the generated integer IDs.
     \end{itemize}
-    \item \term{Model blocks (\code{TinyLM}, 443,008 parameters)}: mirrors Qwen and DeepSeek building blocks using Root Mean Square Normalization (RMSNorm), Rotary Position Embedding (RoPE), causal Grouped-Query Attention (GQA, 4 query heads sharing 2 Key-Value heads) via PyTorch Scaled Dot-Product Attention (SDPA), and a SwiGLU feed-forward network (\code{L = 2}, \code{D = 128}, \code{D\_ff = 384}).
+    \item \term{Model blocks (\code{TinyLM}, 443,008 parameters)}: mirrors Qwen and DeepSeek building blocks using Root Mean Square Normalization (RMSNorm), Rotary Position Embedding (RoPE), causal Grouped-Query Attention (GQA, 4 query heads sharing 2 Key-Value heads) via PyTorch Scaled Dot-Product Attention (SDPA), and a SwiGLU feed-forward network (\code{L = 2} layers, hidden dimension \code{D = 128}, and intermediate width \code{D\_ff = 384}).
     \item \term{Step-0 tensor shape trace printed on stdout}:
 \end{itemize}
 
@@ -88,7 +88,7 @@ CPU (FP32, 48 cores) & 20.32 s & 25,297 & Host RAM & 0.0310 & 8.0$\times$ slower
 \end{minipage}\par\vspace{4pt}
 
 \begin{itemize}
-    \item \term{Static state versus peak HBM}: the 16-byte mixed-precision static bill for 443,008 parameters is only \code{7.09 MB} (\code{0.89 MB} BF16 weights, \code{0.89 MB} BF16 gradients, and \code{5.32 MB} FP32 AdamW states). Measured peak HBM reaches \code{107.82 MB} in BF16 and \code{122.71 MB} in FP32 because dynamic activations, backpropagation buffers, and CUDA runtime workspaces dominate at small parameter counts.
+    \item \term{Static state versus peak HBM}: the 16-byte static bill for 443,008 parameters is \code{7.09 MB} (\code{0.89 MB} weights, \code{0.89 MB} gradients, and \code{5.32 MB} AdamW states). Peak HBM reaches \code{107.82 MB} (BF16) and \code{122.71 MB} (FP32) because activations, backprop buffers, and CUDA workspaces dominate at small scale.
     \item \term{Launch overhead versus Tensor Core throughput}: at \code{D = 128}, individual matrix multiplies finish in microseconds; therefore, GPU wall time is dominated by Python dispatch and autocast type-conversion kernels rather than arithmetic throughput. Consequently, FP32 runs slightly faster than BF16 autocast at toy scale (\code{2.53 s} versus \code{3.03 s}), while BF16 still saves \code{14.89 MB} of activation HBM. At real LLM widths (\code{D = 4,096} to \code{8,192}), General Matrix-Matrix Multiplication (GEMM) compute dominates launch overhead and BF16 Tensor Cores deliver up to 15$\times$ higher throughput than FP32.
     \item \term{Convergence check}: all three runs drop from initial loss \code{5.37} to \code{0.031} and decode identical text from the prompt \code{'DeepSeek uses '}.
 \end{itemize}
