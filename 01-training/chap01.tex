@@ -66,7 +66,7 @@ Raw text is converted by a tokenizer into integer IDs of shape \shape{[B, T]}, w
 \noindent\begin{minipage}{\linewidth}
 In this section, \code{T} denotes the number of tokens fed into the model per sequence.
 
-\todo\ Modern LLMs (Qwen, DeepSeek, and Llama) share the same pre-norm decoder-only skeleton with \code{L} identical Transformer layers:
+Modern LLMs (Qwen, DeepSeek, and Llama) share the same pre-norm decoder-only skeleton with \code{L} identical Transformer layers:
 \begin{lstlisting}
 tokens [B, T]
   --> Token Embedding ---------------------------------> x [B, T, D]
