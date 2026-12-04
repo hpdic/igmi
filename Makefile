@@ -1,21 +1,21 @@
 .PHONY: all notes labs clean distclean
 
-all: igmi.pdf igmi-labs.pdf
+all: igmis.pdf igmis-labs.pdf
 
-notes: igmi.pdf
+notes: igmis.pdf
 
-labs: igmi-labs.pdf
+labs: igmis-labs.pdf
 
-igmi.pdf: igmi.tex preamble.tex $(wildcard */chap*.tex)
-	latexmk -pdf -g -interaction=nonstopmode -halt-on-error igmi.tex
+igmis.pdf: igmis.tex preamble.tex $(wildcard */chap*.tex)
+	latexmk -pdf -g -interaction=nonstopmode -halt-on-error igmis.tex
 
-igmi-labs.pdf: igmi-labs.tex preamble.tex $(wildcard */lab*.tex)
-	latexmk -pdf -g -interaction=nonstopmode -halt-on-error igmi-labs.tex
+igmis-labs.pdf: igmis-labs.tex preamble.tex $(wildcard */lab*.tex)
+	latexmk -pdf -g -interaction=nonstopmode -halt-on-error igmis-labs.tex
 
 clean:
-	latexmk -c igmi.tex
-	latexmk -c igmi-labs.tex
-	rm -f igmi.run.xml igmi.synctex.gz igmi-labs.run.xml igmi-labs.synctex.gz
+	latexmk -c igmis.tex
+	latexmk -c igmis-labs.tex
+	rm -f igmis.run.xml igmis.synctex.gz igmis-labs.run.xml igmis-labs.synctex.gz
 
 distclean: clean
-	rm -f igmi.pdf igmi-labs.pdf
+	rm -f igmis.pdf igmis-labs.pdf

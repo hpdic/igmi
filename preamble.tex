@@ -16,18 +16,18 @@
 \usepackage{hyperref}
 
 % Colors
-\definecolor{igmi-accent}{HTML}{1B4F72}
-\definecolor{igmi-muted}{HTML}{566573}
-\definecolor{igmi-bg}{HTML}{F6F8FA}
-\definecolor{igmi-rule}{HTML}{D5DBDB}
+\definecolor{igmis-accent}{HTML}{1B4F72}
+\definecolor{igmis-muted}{HTML}{566573}
+\definecolor{igmis-bg}{HTML}{F6F8FA}
+\definecolor{igmis-rule}{HTML}{D5DBDB}
 
 % Hyperref (clean links, no boxes)
 \hypersetup{
     colorlinks=true,
-    linkcolor=igmi-accent,
-    urlcolor=igmi-accent,
-    citecolor=igmi-accent,
-    pdftitle={Introduction to Generative Machine Intelligence},
+    linkcolor=igmis-accent,
+    urlcolor=igmis-accent,
+    citecolor=igmis-accent,
+    pdftitle={Introduction to Generative Machine Intelligence Systems},
     pdfauthor={Dongfang Zhao}
 }
 
@@ -43,15 +43,15 @@
 
 % Section / chapter styling (compact, crisp, sans-serif headers)
 \titleformat{\chapter}[display]
-  {\normalfont\sffamily\bfseries\color{igmi-accent}}
+  {\normalfont\sffamily\bfseries\color{igmis-accent}}
   {\large\MakeUppercase{\chaptertitlename}\ \thechapter}
   {4pt}
   {\huge}
-  [\vspace{4pt}{\color{igmi-rule}\titlerule[0.8pt]}]
+  [\vspace{4pt}{\color{igmis-rule}\titlerule[0.8pt]}]
 \titlespacing*{\chapter}{0pt}{-16pt}{14pt}
 
 \titleformat{\section}
-  {\normalfont\sffamily\large\bfseries\color{igmi-accent}}
+  {\normalfont\sffamily\large\bfseries\color{igmis-accent}}
   {\thesection}
   {0.6em}
   {}
@@ -67,18 +67,18 @@
 % Running headers
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small\sffamily\color{igmi-muted}Introduction to Generative Machine Intelligence}
-\fancyhead[R]{\small\sffamily\color{igmi-muted}\leftmark}
-\fancyfoot[C]{\small\sffamily\color{igmi-muted}\thepage}
+\fancyhead[L]{\small\sffamily\color{igmis-muted}Introduction to Generative Machine Intelligence Systems}
+\fancyhead[R]{\small\sffamily\color{igmis-muted}\leftmark}
+\fancyfoot[C]{\small\sffamily\color{igmis-muted}\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
-\renewcommand{\headrule}{\hbox to\headwidth{\color{igmi-rule}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{igmis-rule}\leaders\hrule height \headrulewidth\hfill}}
 
 % Code / ASCII diagram blocks
 \lstset{
     basicstyle=\ttfamily\footnotesize,
-    backgroundcolor=\color{igmi-bg},
+    backgroundcolor=\color{igmis-bg},
     frame=single,
-    rulecolor=\color{igmi-rule},
+    rulecolor=\color{igmis-rule},
     framerule=0.5pt,
     xleftmargin=4pt,
     xrightmargin=4pt,

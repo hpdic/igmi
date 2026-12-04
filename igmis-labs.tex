@@ -1,0 +1,42 @@
+\documentclass[11pt, oneside]{book}
+
+\input{preamble}
+
+% Label chapters as "LAB 1", "LAB 2", ...
+\renewcommand{\chaptername}{Lab}
+\fancyhead[L]{\small\sffamily\color{igmis-muted}IGMIS: Companion Lab Manual}
+
+\begin{document}
+
+\frontmatter
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+    \vspace*{2.2cm}
+    {\sffamily\Huge\bfseries\color{igmis-accent} Introduction to Generative\\Machine Intelligence Systems\par}
+    \vspace{0.5cm}
+    {\sffamily\LARGE\bfseries\color{igmis-muted} Companion Lab Manual\par}
+    \vspace{0.6cm}
+    {\sffamily\large\color{igmis-muted} Runnable PyTorch Examples, Execution Guides,\\and Measured Benchmarks on NVIDIA H100 and CPU\par}
+    \vspace{1.2cm}
+    {\color{igmis-rule}\rule{\linewidth}{0.8pt}}
+    \vspace{1.2cm}
+    {\sffamily\large Dongfang Zhao\par}
+    \vspace{0.15cm}
+    {\sffamily\normalsize\color{igmis-muted} \url{https://github.com/hpdic/igmis}\par}
+    \vfill
+    {\sffamily\footnotesize\color{igmis-muted} Author's personal lab notes, shared publicly as-is. No obligation to respond to issues or pull requests.\par}
+    \vspace{0.25cm}
+    {\sffamily\small\color{igmis-muted} Working Draft\par}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+\tableofcontents
+
+\mainmatter
+\input{01-training/lab01}
+
+% Planned labs:
+% \input{02-autoregressive-inference/lab02}
+% \input{03-diffusion-llm/lab03}
+
+\end{document}
